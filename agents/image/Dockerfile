@@ -38,5 +38,5 @@ RUN usermod -l agent -d /home/agent -m pwuser && groupmod -n agent pwuser \
 COPY agent-entry.sh /usr/local/bin/agent-entry
 USER agent
 WORKDIR /workspace
-ENV IS_SANDBOX=1 PATH=/usr/lib/postgresql/16/bin:$PATH
+ENV IS_SANDBOX=1 E2E_TELEMETRY_DISABLED=1 PATH=/usr/lib/postgresql/16/bin:$PATH
 ENTRYPOINT ["agent-entry"]
