@@ -576,12 +576,19 @@ export async function pushNotices() {
   await agents('/notices/ack', { method: 'POST', body: JSON.stringify({ ids: ns.map((n) => n.id) }) });
 }
 
+const DETAIL_FETCHES = 8;
 export async function pushUpdates() {
   if (!state.owner) return;
   taskList = await agents('/tasks');
+  // task details are fetched a few at a time, ahead of the loop that handles them one by one (a failed fetch throws at its task's turn, as before)
+  const details = new Map();
+  const detail = (id) => { if (!details.has(id)) details.set(id, agents(`/tasks/${id}`).then((v) => ({ v }), (e) => ({ e }))); return details.get(id); };
+  const queue = taskList.filter((t) => !state.archived[t.id] && !state.skip[t.id]); let next = 0;
+  for (let w = 0; w < Math.min(DETAIL_FETCHES, queue.length); w++) (async () => { while (next < queue.length) await detail(queue[next++].id); })();
   for (const t of taskList) {
     if (state.archived[t.id] || state.skip[t.id]) continue;
-    const full = { ...(await agents(`/tasks/${t.id}`)), running: t.running };
+    const d = await detail(t.id); if (d.e) throw d.e;
+    const full = { ...d.v, running: t.running };
     await renameForPr(full).catch((e) => log('rename.error', { task: t.id, error: e.message }));
     const from = state.sent[t.id] ?? 0;
     const fresh = full.messages.slice(from).filter((m) => m.from !== 'you');
