@@ -28,10 +28,12 @@ const slackSrv = await listen(async (req, res) => {
 // ---- fake factory-agents
 const tasks = {}, media = {}, projLoops = {}, loopsSet = []; let notices = []; let tid = 0; const classifyCalls = []; const sentAttachments = [];
 const mk = (project, text, extra = {}) => { const id = `2611${String(++tid).padStart(2, '0')}-abc${tid}`; tasks[id] = { id, project, title: text.split('\n')[0], kind: 'change', phase: 'brief', status: 'briefing', messages: [{ from: 'you', text }], ...extra }; return tasks[id]; };
+let inflight = 0, peak = 0, slowDetail = 0;
 const agentsSrv = await listen(async (req, res) => {
   const send = (o, c = 200) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (req.headers.authorization !== 'Bearer agents-secret') return send({ error: 'auth' }, 401);
   const u = new URL(req.url, 'http://x'), p = await body(req);
+  if (req.method === 'GET' && /^\/tasks\/[\w-]+$/.test(u.pathname)) { inflight++; peak = Math.max(peak, inflight); await new Promise((r) => setTimeout(r, slowDetail)); inflight--; }
   if (p.attachments?.length) sentAttachments.push({ path: u.pathname, text: p.text, attachments: p.attachments });
   const mm = u.pathname.match(/^\/tasks\/([\w-]+)\/media(?:\/(screens|videos)\/(.+))?$/);
   if (mm && !mm[2]) return send((media[mm[1]] ?? []).map(({ data, ...f }) => f));
@@ -523,6 +525,13 @@ await step('state is flushed to disk when the bot gets SIGTERM, exit code 0 (the
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, BOT_STATE: f }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(JSON.parse((await import('node:fs')).readFileSync(f, 'utf8')).marker, 'kept');
+});
+await step('pushUpdates fetches task details a few at a time (overlapping, never more than 8 at once)', async () => {
+  for (let k = 0; k < 20; k++) mk('shop', `bulk ${k}`, { phase: 'run', status: 'working' });
+  slowDetail = 20; peak = 0;
+  await bot.pushUpdates();
+  slowDetail = 0;
+  assert.ok(peak > 1 && peak <= 8, `peak ${peak}`);
 });
 await import('./test-persist.mjs'); // the pure saver's own test runs with this suite
 console.log(`all ${ok} passed`);
